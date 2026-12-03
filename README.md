@@ -1,137 +1,290 @@
-# auth-jwt — Spring Security + JWT teaching project
+# auth-jwt
 
-A minimal Spring Boot application that demonstrates the concepts in `content.md`:
-stateless JWT authentication, role-based authorization, and the Spring Security
-component model. Everything security-related lives in **one package** so it is
-easy to walk through during a presentation.
+A stateless authentication API built with Spring Boot, Spring Security, and JWT.
+It provides a public endpoint, an authenticated endpoint, and an
+administrator-only endpoint to demonstrate how login credentials and bearer
+tokens are handled.
 
-## Run it
+## What this project demonstrates
+
+- JWT login for a REST API
+- Password verification with BCrypt
+- Stateless request authentication with bearer tokens
+- Role-based authorization with `USER` and `ADMIN`
+- Custom `401 Unauthorized` and `403 Forbidden` responses
+- An in-memory H2 database for development and demonstration
+- Interactive API documentation with OpenAPI and Swagger UI
+
+## Technology
+
+- Java 21
+- Spring Boot 4
+- Spring Security
+- Spring OAuth2 resource server
+- Spring Data JPA
+- H2 Database
+- Nimbus JOSE/JWT
+- springdoc-openapi
+- Maven Wrapper
+
+## Run locally
+
+### Prerequisites
+
+- JDK 21 or newer
+- A terminal
+- `curl` for the command-line examples
+
+### Start the application
+
+**macOS, Linux, or Git Bash**
 
 ```bash
-./mvnw spring-boot:run          # Linux / macOS / Git Bash
-mvnw.cmd spring-boot:run        # Windows cmd / PowerShell
+./mvnw spring-boot:run
 ```
 
-Requires a JDK 21+ on the PATH. The Maven wrapper downloads Maven for you.
+**Windows Command Prompt or PowerShell**
 
-- API: `http://localhost:8080`
-- H2 console: `http://localhost:8080/h2-console` (JDBC URL `jdbc:h2:mem:authdb`, user `sa`, empty password)
+```powershell
+mvnw.cmd spring-boot:run
+```
 
-## Demo users (seeded on startup)
+The application starts at `http://localhost:8080`.
 
-| Email               | Password      | Roles        |
-| ------------------- | ------------- | ------------ |
-| `john@example.com`  | `password123` | USER         |
-| `admin@example.com` | `admin123`    | USER, ADMIN  |
+The development environment also provides:
 
-Passwords are stored as BCrypt hashes — open the H2 console and look at the `USERS` table.
+| Resource | Address |
+| --- | --- |
+| Swagger UI | http://localhost:8080/swagger-ui.html |
+| OpenAPI JSON | http://localhost:8080/v3/api-docs |
+| H2 Console | http://localhost:8080/h2-console |
 
-## The three routes
+For the H2 console, use:
 
-| Route                      | Rule                      | Expected outcome                          |
-| -------------------------- | ------------------------- | ----------------------------------------- |
-| `GET /api/public/hello`    | `permitAll()`             | 200 for everyone, no token needed         |
-| `GET /api/user/me`         | `authenticated()`         | 401 without token, 200 with any valid JWT |
-| `GET /api/admin/dashboard` | `hasRole("ADMIN")`        | 403 for John, 200 for admin               |
-| `POST /api/auth/login`     | `permitAll()`             | returns a signed JWT                      |
+- JDBC URL: `jdbc:h2:mem:authdb`
+- User name: `sa`
+- Password: leave empty
 
-Run `./demo.sh` to exercise all of them with curl, or by hand:
+The database is in memory and is recreated whenever the application starts.
+
+## Demo accounts
+
+| Email | Password | Roles |
+| --- | --- | --- |
+| `john@example.com` | `password123` | `USER` |
+| `admin@example.com` | `admin123` | `USER`, `ADMIN` |
+
+Passwords are stored in H2 as BCrypt hashes, not as plain text.
+
+## API endpoints
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `POST` | `/api/auth/login` | Public |
+| `GET` | `/api/public/hello` | Public |
+| `GET` | `/api/user/me` | Any authenticated user |
+| `GET` | `/api/admin/dashboard` | Users with the `ADMIN` role |
+
+### Log in
 
 ```bash
-# 1. Public
+curl -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"john@example.com","password":"password123"}'
+```
+
+The response contains an access token and its lifetime:
+
+```json
+{
+  "accessToken": "<jwt>",
+  "tokenType": "Bearer",
+  "expiresIn": 900
+}
+```
+
+Use the token in the `Authorization` header:
+
+```text
+Authorization: Bearer <jwt>
+```
+
+### Call the public endpoint
+
+```bash
 curl http://localhost:8080/api/public/hello
-
-# 2. Protected without a token -> 401 (AuthenticationEntryPoint)
-curl -i http://localhost:8080/api/user/me
-
-# 3. Login as John -> JWT
-curl -H "Content-Type: application/json" \
-     -d '{"email":"john@example.com","password":"password123"}' \
-     http://localhost:8080/api/auth/login
-
-# 4. Use the token -> 200
-curl -H "Authorization: Bearer <token>" http://localhost:8080/api/user/me
-
-# 5. John tries admin -> 403 (AccessDeniedHandler)
-curl -i -H "Authorization: Bearer <token>" http://localhost:8080/api/admin/dashboard
-
-# 6. Login as admin and repeat step 5 -> 200
 ```
 
-Paste any token into https://jwt.io to see the three parts: header, payload (`sub`, `roles`, `iat`, `exp`), signature.
+### Call an authenticated endpoint
 
-## Project layout
-
+```bash
+curl http://localhost:8080/api/user/me \
+  -H "Authorization: Bearer <jwt>"
 ```
+
+### Call the administrator endpoint
+
+```bash
+curl http://localhost:8080/api/admin/dashboard \
+  -H "Authorization: Bearer <jwt>"
+```
+
+## Try the complete flow
+
+The included script starts at the public endpoint, tries invalid credentials,
+logs in as both demo users, and demonstrates token and role errors:
+
+```bash
+./demo.sh
+```
+
+The script requires Bash and `curl`. On Windows, run it in Git Bash.
+
+You can also run the calls manually. A complete PowerShell example is:
+
+```powershell
+$body = @{
+  email = "admin@example.com"
+  password = "admin123"
+} | ConvertTo-Json
+
+$login = Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body $body
+
+Invoke-RestMethod `
+  -Uri "http://localhost:8080/api/admin/dashboard" `
+  -Headers @{ Authorization = "Bearer $($login.accessToken)" }
+```
+
+## Authentication flow
+
+### Login
+
+1. `POST /api/auth/login` receives an email and password.
+2. `AuthController` creates an unauthenticated `UsernamePasswordAuthenticationToken`.
+3. `AuthenticationManager` passes the request to `DaoAuthenticationProvider`.
+4. `CustomUserDetailsService` loads the user from the JPA repository.
+5. `BCryptPasswordEncoder` compares the submitted password with the stored hash.
+6. `JwtService` creates a signed HS256 token containing the subject and roles.
+7. The API returns the token to the caller.
+
+Invalid login credentials produce `401 Unauthorized`.
+
+### Protected requests
+
+1. The client sends the JWT as a bearer token.
+2. `BearerTokenAuthenticationFilter` extracts the token.
+3. The JWT decoder verifies the HS256 signature and expiration time.
+4. The JWT authentication converter changes claims such as `roles=["ADMIN"]`
+   into Spring authorities such as `ROLE_ADMIN`.
+5. Spring Security applies the route authorization rule.
+
+Subsequent protected requests do not query the database.
+
+## Authorization behavior
+
+| Situation | HTTP status |
+| --- | --- |
+| Missing or invalid bearer token | `401 Unauthorized` |
+| Expired or tampered token | `401 Unauthorized` |
+| Valid token without the required role | `403 Forbidden` |
+| Valid token with the required role | `200 OK` |
+
+The application distinguishes authentication from authorization:
+
+- `401` means it could not establish or verify an identity.
+- `403` means it established an identity but denied the requested operation.
+
+## Project structure
+
+```text
 src/main/java/com/example/authjwt
 ├── AuthJwtApplication.java
-├── user/                         # plain JPA, knows nothing about security
-│   ├── User.java                 #   step 1  – User entity
-│   ├── Role.java                 #           – USER / ADMIN enum
-│   ├── UserRepository.java       #   step 2  – UserRepository
-│   └── DataSeeder.java           #           – seeds the two demo users (BCrypt)
-├── security/                     # ALL Spring Security components
-│   ├── SecurityConfig.java       #   steps 4,5,6,9 – SecurityFilterChain, PasswordEncoder,
-│   │                             #     AuthenticationManager, JwtEncoder/JwtDecoder, authority mapping
-│   ├── CustomUserDetailsService  #   step 3  – bridge between the users table and Spring Security
-│   ├── JwtService.java           #   step 8  – generates and signs the access token
-│   ├── AuthController.java       #   step 10 – POST /api/auth/login
-│   ├── SecurityErrorHandlers     #   3.11    – AuthenticationEntryPoint (401) + AccessDeniedHandler (403)
-│   └── RestExceptionHandler      #           – maps a failed login to 401 instead of 500
+├── OpenApiConfig.java
+├── security/
+│   ├── AuthController.java
+│   ├── CustomUserDetailsService.java
+│   ├── JwtService.java
+│   ├── RestExceptionHandler.java
+│   ├── SecurityConfig.java
+│   └── SecurityErrorHandlers.java
+├── user/
+│   ├── DataSeeder.java
+│   ├── Role.java
+│   ├── User.java
+│   └── UserRepository.java
 └── web/
-    └── DemoController.java       #   step 11 – the three demo routes
+    └── DemoController.java
 ```
 
-## Mapping content.md concepts to code
+### Important classes
 
-| Concept (content.md)               | Where it lives                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------- |
-| 3.1 SecurityFilterChain            | `SecurityConfig.securityFilterChain()`                                          |
-| 3.2 BearerTokenAuthenticationFilter | installed by `.oauth2ResourceServer(...)`; visible in the startup DEBUG log     |
-| 3.3 AuthenticationManager          | `SecurityConfig.authenticationManager()` → `ProviderManager`                    |
-| 3.4 DaoAuthenticationProvider      | created in the same bean, used only for login                                   |
-| 3.5 / 3.6 UserDetailsService / UserDetails | `CustomUserDetailsService`                                              |
-| 3.7 PasswordEncoder                | `SecurityConfig.passwordEncoder()` (BCrypt), used by `DataSeeder` and the provider |
-| 3.8 / 3.9 SecurityContextHolder / Authentication | `DemoController.me()` (injected) and `adminDashboard()` (static access) |
-| 3.10 AuthorizationManager          | `.authorizeHttpRequests(...)` rules + `@PreAuthorize` on the admin route         |
-| 3.11 AuthenticationEntryPoint / AccessDeniedHandler | `SecurityErrorHandlers`                                         |
-| 7 Login flow                       | `AuthController.login()` → `AuthenticationManager` → `JwtService`               |
-| 8 / 10 Protected request flow      | `BearerTokenAuthenticationFilter` → `JwtAuthenticationProvider` → `JwtDecoder` bean → `JwtAuthenticationConverter` |
-| 11 Stateless configuration         | `SessionCreationPolicy.STATELESS` + `csrf.disable()` in `SecurityConfig`        |
+- `SecurityConfig` defines the security filter chain, route rules, password
+  encoder, authentication manager, JWT encoder, and JWT decoder.
+- `AuthController` validates login credentials and returns a JWT.
+- `CustomUserDetailsService` adapts JPA users to Spring Security's
+  `UserDetails` interface.
+- `JwtService` creates signed tokens and sets subject, roles, issue time, and
+  expiration claims.
+- `DemoController` provides the public, authenticated, and administrator routes.
+- `SecurityErrorHandlers` produces JSON `401` and `403` responses.
+- `RestExceptionHandler` converts login authentication failures into `401`
+  responses.
+- `DataSeeder` creates the two demo accounts at startup.
 
-## Filters in the chain at startup
+## Configuration
 
-`logging.level.org.springframework.security=DEBUG` is enabled so the console prints the
-filters that every request passes through, in order:
+JWT and database settings are in
+`src/main/resources/application.properties`.
 
-```
-DisableEncodeUrlFilter
-WebAsyncManagerIntegrationFilter
-SecurityContextHolderFilter
-HeaderWriterFilter
-LogoutFilter
-BearerTokenAuthenticationFilter      <- extracts the JWT, delegates to AuthenticationManager
-AuthenticationFilter
-RequestCacheAwareFilter
-SecurityContextHolderAwareRequestFilter
-AnonymousAuthenticationFilter        <- gives unauthenticated requests an "anonymous" identity
-SessionManagementFilter
-ExceptionTranslationFilter           <- turns exceptions into 401 / 403
-AuthorizationFilter                  <- applies the authorizeHttpRequests rules
+```properties
+spring.datasource.url=jdbc:h2:mem:authdb
+spring.h2.console.enabled=true
+
+app.jwt.secret=<secret>
+app.jwt.expiration-seconds=900
 ```
 
-Notice there is **no** `UsernamePasswordAuthenticationFilter`: the login endpoint is a plain
-controller that calls `AuthenticationManager` directly (see Section 3.2 note in `content.md`).
+The default token lifetime is 900 seconds (15 minutes).
 
-## Things worth pointing out live
+The configured secret is suitable only for local development. In a deployed
+application, load the secret from an environment variable or secret manager and
+do not commit it to source control. The secret must be at least 32 bytes for
+HS256.
 
-- **401 vs 403**: no/invalid token → 401 (`AuthenticationEntryPoint`); valid token, wrong role → 403 (`AccessDeniedHandler`).
-- **Tampering**: append a character to the token or change the payload → signature check fails → 401.
-- **Expiry**: `app.jwt.expiration-seconds` is 900 (15 min). Set it to `10` in `application.properties`, restart, wait, and watch the token get rejected.
-- **No DB hit on protected requests**: enable `spring.jpa.show-sql=true`; only `/api/auth/login` queries the `users` table.
-- **Roles in the token**: `JwtService` writes `"roles":["USER"]`; `JwtAuthenticationConverter` turns that into `ROLE_USER` so `hasRole("ADMIN")` works.
+To shorten the lifetime while testing, change `app.jwt.expiration-seconds`,
+restart the application, and log in again.
 
-## Not covered (deliberately kept simple)
+## Security notes
 
-Refresh tokens, registration, token revocation, and RS256 key pairs. The HS256 secret is in
-`application.properties` for convenience only — in a real app it comes from a secret manager.
+- The JWT payload is Base64URL-encoded, not encrypted. It should not contain
+  sensitive or private data.
+- The shared HS256 secret signs and verifies tokens. Anyone who knows the secret
+  can create valid tokens.
+- CSRF is disabled because the API uses bearer tokens and does not rely on
+  browser-managed session cookies.
+- The app uses no server session between requests:
+  `SessionCreationPolicy.STATELESS`.
+- This project is an educational reference API, not a production authentication
+  system. A production service would normally add HTTPS, secure secret
+  management, key rotation, token revocation or short-lived access tokens,
+  refresh-token handling, rate limiting, and stricter account security.
+
+## Build and test
+
+Build the application:
+
+```bash
+./mvnw package
+```
+
+Run tests:
+
+```bash
+./mvnw test
+```
+
+On Windows, replace `./mvnw` with `mvnw.cmd`.
